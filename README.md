@@ -138,9 +138,9 @@ input sequence length:               10000
     └ other invariant sites removed:   322
 ```
 
-You can then build a tree with a program such as [IQ-TREE](http://www.iqtree.org):
+You can then build a tree with a program such as [IQ-TREE](https://iqtree.github.io):
 ```bash
-iqtree2 -s demo_core.fasta -T 4
+iqtree -s demo_core.fasta -T 4
 ```
 
 
@@ -151,7 +151,7 @@ Using the `-C`/`--invariant_counts` option will make Core-SNP-filter print comma
 ```bash
 coresnpfilter -e -c 0.95 core.full.aln > filtered.aln
 counts=$(coresnpfilter -C core.full.aln)
-iqtree2 -s filtered.aln -T 4 -fconst "$counts"
+iqtree -s filtered.aln -T 4 -fconst "$counts"
 ```
 
 When the `-C`/`--invariant_counts` option is used, no other options are allowed.
