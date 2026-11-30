@@ -11,7 +11,6 @@
 
 mod misc;
 
-use bitvec::prelude::*;
 use clap::{Parser, crate_version, crate_description};
 use seq_io::fasta::{Record, RefRecord};
 use std::fs::File;
@@ -66,20 +65,20 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
                 table: Option<PathBuf>, stdout: &mut dyn io::Write) {
     let alignment_length = misc::get_first_fasta_seq_length(filename);
     let max_width = alignment_length.to_string().len();
-    let (base_masks, seq_count, acgt_counts) = base_masks_and_counts(filename, alignment_length);
+    let (base_masks, seq_count, mut acgt_counts) = base_masks_and_counts(filename, alignment_length);
     if !invariant_counts {
         stderr_display_1(filename, max_width, seq_count, alignment_length);
     }
 
-    let mut keep = bitvec![1; alignment_length];
+    let mut output_size = 0;
     let (mut inv_a, mut inv_c, mut inv_g, mut inv_t, mut inv_other) = (0, 0, 0, 0, 0);
     let mut non_core = 0;
     let mut table_file = create_table(table);
     for (i, &mask) in base_masks.iter().enumerate() {
         let variation = mask.count_ones() > 1;
-        let frac = acgt_counts[i] as f64 / seq_count as f64;
-        if (exclude_invariant || invariant_counts) && !variation {
-            keep.set(i, false);
+        let count = acgt_counts[i];
+        let frac = count as f64 / seq_count as f64;
+        let keep = if (exclude_invariant || invariant_counts) && !variation {
             match mask {
                 A_MASK => inv_a += 1,
                 C_MASK => inv_c += 1,
@@ -87,17 +86,21 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
                 T_MASK => inv_t += 1,
                 _ => inv_other += 1,
             }
-        }
-        if keep[i] && frac < core {
-            keep.set(i, false);
+            false
+        } else if frac < core {
             non_core += 1;
-        }
-        write_table_line(table_file.as_mut(), i, mask, acgt_counts[i], variation, frac, keep[i]);
+            false
+        } else {
+            // Store retained positions in the part of the count buffer we've already read.
+            acgt_counts[output_size] = i;
+            output_size += 1;
+            true
+        };
+        write_table_line(table_file.as_mut(), i, mask, count, variation, frac, keep);
     }
     if let Some(mut file) = table_file {
         file.flush().expect("Failed to write to table file");
     }
-    let output_size = keep.iter().filter(|n| *n == true).count();
     let inv_total = inv_a + inv_c + inv_g + inv_t + inv_other;
     let removed_total = inv_total + non_core;
     assert!(alignment_length == output_size + removed_total);
@@ -109,13 +112,11 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
     if invariant_counts {
         writeln!(stdout, "{},{},{},{}", inv_a, inv_c, inv_g, inv_t).unwrap();
     } else {
-        let mut positions = acgt_counts;
-        positions.clear();
-        positions.extend(keep.iter_ones());
+        let positions = &acgt_counts[..output_size];
         let mut fasta_reader = misc::open_fasta_file(filename);
         while let Some(record) = fasta_reader.next() {
             let record = record.expect("Error reading record");
-            output_sequence(&record, &positions, stdout);
+            output_sequence(&record, positions, stdout);
         }
     }
 }
