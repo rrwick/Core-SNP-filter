@@ -349,6 +349,21 @@ mod tests {
     }
 
     #[test]
+    fn test_concatenated_gzip() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("test.fasta.gz");
+        let mut file = File::create(&path).unwrap();
+        for record in [">one\nACGT\n", ">two\nATGT\n"] {
+            let mut encoder = flate2::write::GzEncoder::new(&mut file, flate2::Compression::default());
+            encoder.write_all(record.as_bytes()).unwrap();
+            encoder.finish().unwrap();
+        }
+        let mut stdout = Vec::new();
+        drop_columns(&path, true, false, 0.0, None, &mut stdout);
+        assert_eq!(stdout, b">one\nC\n>two\nT\n");
+    }
+
+    #[test]
     fn test_drop_columns_1() {
         // No filtering - input is the same as the output.
         let (path, _dir) =       make_test_file(">seq_1\nACGATCAG\n\

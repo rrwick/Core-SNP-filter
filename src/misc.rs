@@ -13,7 +13,7 @@ use std::fs::{File, metadata};
 use std::io::{prelude::*, BufReader};
 use std::path::Path;
 use seq_io::fasta::Reader;
-use flate2::read::GzDecoder;
+use flate2::read::MultiGzDecoder;
 
 
 #[cfg(not(test))]
@@ -82,7 +82,7 @@ pub fn open_fasta_file(filename: &Path) -> Reader<Box<dyn std::io::Read>> {
                                            filename.display(), e)),
     };
     let reader: Box<dyn Read> = match is_file_gzipped(filename) {
-        true => Box::new(GzDecoder::new(file)),
+        true => Box::new(MultiGzDecoder::new(file)),
         _ => Box::new(file),
     };
     Reader::new(reader)
