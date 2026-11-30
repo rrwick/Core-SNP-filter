@@ -1,4 +1,4 @@
-// Copyright 2023 Ryan Wick (rrwick@gmail.com)
+// Copyright 2023, 2024, 2026 Ryan Wick (rrwick@gmail.com)
 // https://github.com/rrwick/Core-SNP-filter
 
 // This file is part of Core-SNP-filter. Core-SNP-filter is free software: you can redistribute it
