@@ -102,10 +102,13 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
     if invariant_counts {
         writeln!(stdout, "{},{},{},{}", inv_a, inv_c, inv_g, inv_t).unwrap();
     } else {
+        let mut positions = acgt_counts;
+        positions.clear();
+        positions.extend(keep.iter_ones());
         let mut fasta_reader = misc::open_fasta_file(filename);
         while let Some(record) = fasta_reader.next() {
             let record = record.expect("Error reading record");
-            output_sequence(&record, &keep, output_size, stdout);
+            output_sequence(&record, &positions, stdout);
         }
     }
 }
@@ -125,23 +128,20 @@ fn check_arguments(input: &Path, exclude_invariant: bool, invariant_counts: bool
 }
 
 
-fn output_sequence(record: &RefRecord, keep: &BitVec, output_size: usize,
-                   stdout: &mut dyn io::Write) {
+fn output_sequence(record: &RefRecord, positions: &[usize], stdout: &mut dyn io::Write) {
     let header = get_fasta_header(record);
-    let seq = remove_columns(record, keep, output_size);
+    let seq = remove_columns(record, positions);
     writeln!(stdout, ">{}\n{}", header, seq).unwrap();
 }
 
 
-fn remove_columns(record: &RefRecord, keep: &BitVec, output_size: usize) -> String {
+fn remove_columns(record: &RefRecord, positions: &[usize]) -> String {
     let full_seq = record.full_seq();
-    let mut kept_seq = String::with_capacity(output_size);
-    for i in 0..full_seq.len() {
-        if keep[i] {
-            kept_seq.push(full_seq[i] as char)
-        }
+    let mut kept_seq = String::with_capacity(positions.len());
+    for &i in positions {
+        kept_seq.push(full_seq[i] as char);
     }
-    assert!(kept_seq.len() == output_size);
+    assert!(kept_seq.len() == positions.len());
     kept_seq
 }
 
