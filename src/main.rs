@@ -19,6 +19,12 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 
+const A_MASK: u8 = 0b0001;
+const C_MASK: u8 = 0b0010;
+const G_MASK: u8 = 0b0100;
+const T_MASK: u8 = 0b1000;
+
+
 #[derive(Parser)]
 #[clap(name = "Core-SNP-filter",
        version = concat!("v", crate_version!()),
@@ -60,7 +66,7 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
                 table: Option<PathBuf>, stdout: &mut dyn io::Write) {
     let alignment_length = misc::get_first_fasta_seq_length(filename);
     let max_width = alignment_length.to_string().len();
-    let (a, c, g, t, seq_count, acgt_counts) = bitvectors_and_counts(filename, alignment_length);
+    let (base_masks, seq_count, acgt_counts) = base_masks_and_counts(filename, alignment_length);
     if !invariant_counts {
         stderr_display_1(filename, max_width, seq_count, alignment_length);
     }
@@ -69,23 +75,24 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
     let (mut inv_a, mut inv_c, mut inv_g, mut inv_t, mut inv_other) = (0, 0, 0, 0, 0);
     let mut non_core = 0;
     let mut table_file = create_table(table);
-    for i in 0..alignment_length {
-        let variation = has_variation(a[i], c[i], g[i], t[i]);
+    for (i, &mask) in base_masks.iter().enumerate() {
+        let variation = mask.count_ones() > 1;
         let frac = acgt_counts[i] as f64 / seq_count as f64;
         if (exclude_invariant || invariant_counts) && !variation {
             keep.set(i, false);
-            if a[i] { inv_a += 1; }
-            else if c[i] { inv_c += 1; }
-            else if g[i] { inv_g += 1; }
-            else if t[i] { inv_t += 1; }
-            else { inv_other += 1; }
+            match mask {
+                A_MASK => inv_a += 1,
+                C_MASK => inv_c += 1,
+                G_MASK => inv_g += 1,
+                T_MASK => inv_t += 1,
+                _ => inv_other += 1,
+            }
         }
         if keep[i] && frac < core {
             keep.set(i, false);
             non_core += 1;
         }
-        write_table_line(table_file.as_mut(), i, a[i], c[i], g[i], t[i],  acgt_counts[i],
-                         variation, frac, keep[i]);
+        write_table_line(table_file.as_mut(), i, mask, acgt_counts[i], variation, frac, keep[i]);
     }
     if let Some(mut file) = table_file {
         file.flush().expect("Failed to write to table file");
@@ -102,10 +109,13 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
     if invariant_counts {
         writeln!(stdout, "{},{},{},{}", inv_a, inv_c, inv_g, inv_t).unwrap();
     } else {
+        let mut positions = acgt_counts;
+        positions.clear();
+        positions.extend(keep.iter_ones());
         let mut fasta_reader = misc::open_fasta_file(filename);
         while let Some(record) = fasta_reader.next() {
             let record = record.expect("Error reading record");
-            output_sequence(&record, &keep, output_size, stdout);
+            output_sequence(&record, &positions, stdout);
         }
     }
 }
@@ -125,23 +135,20 @@ fn check_arguments(input: &Path, exclude_invariant: bool, invariant_counts: bool
 }
 
 
-fn output_sequence(record: &RefRecord, keep: &BitVec, output_size: usize,
-                   stdout: &mut dyn io::Write) {
+fn output_sequence(record: &RefRecord, positions: &[usize], stdout: &mut dyn io::Write) {
     let header = get_fasta_header(record);
-    let seq = remove_columns(record, keep, output_size);
+    let seq = remove_columns(record, positions);
     writeln!(stdout, ">{}\n{}", header, seq).unwrap();
 }
 
 
-fn remove_columns(record: &RefRecord, keep: &BitVec, output_size: usize) -> String {
+fn remove_columns(record: &RefRecord, positions: &[usize]) -> String {
     let full_seq = record.full_seq();
-    let mut kept_seq = String::with_capacity(output_size);
-    for i in 0..full_seq.len() {
-        if keep[i] {
-            kept_seq.push(full_seq[i] as char)
-        }
+    let mut kept_seq = String::with_capacity(positions.len());
+    for &i in positions {
+        kept_seq.push(full_seq[i] as char);
     }
-    assert!(kept_seq.len() == output_size);
+    assert!(kept_seq.len() == positions.len());
     kept_seq
 }
 
@@ -153,12 +160,6 @@ fn get_fasta_header(record: &RefRecord) -> String {
         header += &format!(" {}", x.unwrap());
     }
     header
-}
-
-
-fn has_variation(a: bool, c: bool, g: bool, t: bool) -> bool {
-    let total = a as i32 + c as i32 + g as i32 + t as i32;
-    total > 1
 }
 
 
@@ -201,26 +202,23 @@ fn create_table(table: Option<PathBuf>) -> Option<BufWriter<File>> {
 }
 
 
-fn write_table_line(file: Option<&mut BufWriter<File>>, i: usize, a: bool, c: bool, g: bool, t: bool,
-                    acgt_counts: usize, variation: bool, frac: f64, keep: bool) {
+fn write_table_line(file: Option<&mut BufWriter<File>>, i: usize, mask: u8, acgt_counts: usize,
+                    variation: bool, frac: f64, keep: bool) {
     if let Some(f) = file {
-        writeln!(f, "{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\t{}\t{}", i+1, a as i32, c as i32, g as i32,
-                 t as i32, acgt_counts, frac, variation as i32, keep as i32)
+        let present = |base| u8::from(mask & base != 0);
+        writeln!(f, "{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\t{}\t{}", i+1, present(A_MASK), present(C_MASK),
+                 present(G_MASK), present(T_MASK), acgt_counts, frac, variation as i32, keep as i32)
             .expect("Failed to write to table file");
     }
 }
 
 
 /// Returns:
-/// * a bitvector for each of the four canonical bases for each position of the alignment
+/// * a mask of the canonical bases observed at each position of the alignment
 /// * the number of sequences in the alignment
 /// * how many of the sequences have a canonical base for each position of the alignment
-fn bitvectors_and_counts(filename: &Path, alignment_length: usize)
-        -> (BitVec, BitVec, BitVec, BitVec, usize, Vec<usize>){
-    let mut a = bitvec![0; alignment_length];
-    let mut c = bitvec![0; alignment_length];
-    let mut g = bitvec![0; alignment_length];
-    let mut t = bitvec![0; alignment_length];
+fn base_masks_and_counts(filename: &Path, alignment_length: usize) -> (Vec<u8>, usize, Vec<usize>) {
+    let mut base_masks = vec![0; alignment_length];
     let mut seq_count = 0;
     let mut acgt_counts = vec![0; alignment_length];
 
@@ -233,16 +231,14 @@ fn bitvectors_and_counts(filename: &Path, alignment_length: usize)
         }
         seq_count += 1;
         for i in 0..alignment_length {
-            match seq[i] {
-                65 | 97 =>  {a.set(i, true); acgt_counts[i] += 1;},
-                67 | 99 =>  {c.set(i, true); acgt_counts[i] += 1;},
-                71 | 103 => {g.set(i, true); acgt_counts[i] += 1;},
-                84 | 116 => {t.set(i, true); acgt_counts[i] += 1;},
-                _ => (),
-            }
+            let base = match seq[i].to_ascii_uppercase() {
+                b'A' => A_MASK, b'C' => C_MASK, b'G' => G_MASK, b'T' => T_MASK, _ => 0,
+            };
+            base_masks[i] |= base;
+            acgt_counts[i] += usize::from(base != 0);
         }
     }
-    (a, c, g, t, seq_count, acgt_counts)
+    (base_masks, seq_count, acgt_counts)
 }
 
 
@@ -316,46 +312,35 @@ mod tests {
     }
 
     #[test]
-    fn test_has_variation() {
-        assert_eq!(has_variation(false, false, false, false), false);
-        assert_eq!(has_variation(true, false, false, false), false);
-        assert_eq!(has_variation(false, true, false, false), false);
-        assert_eq!(has_variation(false, false, true, false), false);
-        assert_eq!(has_variation(false, false, false, true), false);
-        assert_eq!(has_variation(true, true, false, false), true);
-        assert_eq!(has_variation(false, false, true, true), true);
-        assert_eq!(has_variation(true, false, true, false), true);
-        assert_eq!(has_variation(false, true, false, true), true);
-        assert_eq!(has_variation(false, true, true, true), true);
-        assert_eq!(has_variation(true, false, true, true), true);
-        assert_eq!(has_variation(true, true, false, true), true);
-        assert_eq!(has_variation(true, true, true, false), true);
-        assert_eq!(has_variation(true, true, true, true), true);
+    fn test_base_masks_in_table() {
+        let (path, dir) = make_test_file(">one\nNaA\n>two\n-ac\n>three\nNAg\n>four\nxAT\n");
+        let table = dir.path().join("table.tsv");
+        drop_columns(&path, true, false, 0.0, Some(table.clone()), &mut Vec::new());
+        assert_eq!(std::fs::read_to_string(table).unwrap(),
+                   "pos\ta\tc\tg\tt\tcount\tfrac\tvar\tkeep\n\
+                    1\t0\t0\t0\t0\t0\t0.0000\t0\t0\n\
+                    2\t1\t0\t0\t0\t4\t1.0000\t0\t0\n\
+                    3\t1\t1\t1\t1\t4\t1.0000\t1\t1\n");
     }
 
     #[test]
-    fn test_bitvectors_and_counts_1() {
+    fn test_base_masks_and_counts_1() {
         let (path, _dir) = make_test_file(">seq_1\nACGAT\n\
                                            >seq_2\nGGT-A\n");
-        let (a, c, g, t, seq_count, acgt_counts) = bitvectors_and_counts(&path, 5);
-        assert_eq!(a, bitvec![1, 0, 0, 1, 1]);
-        assert_eq!(c, bitvec![0, 1, 0, 0, 0]);
-        assert_eq!(g, bitvec![1, 1, 1, 0, 0]);
-        assert_eq!(t, bitvec![0, 0, 1, 0, 1]);
+        let (masks, seq_count, acgt_counts) = base_masks_and_counts(&path, 5);
+        assert_eq!(masks, [A_MASK | G_MASK, C_MASK | G_MASK, G_MASK | T_MASK, A_MASK, A_MASK | T_MASK]);
         assert_eq!(seq_count, 2);
         assert_eq!(acgt_counts, vec![2, 2, 2, 1, 2]);
     }
 
     #[test]
-    fn test_bitvectors_and_counts_2() {
+    fn test_base_masks_and_counts_2() {
         let (path, _dir) = make_test_file(">seq_1\naacgacta\n\
                                            >seq_2\nAGCNACGA\n\
                                            >seq_3\nacgGCTca\n");
-        let (a, c, g, t, seq_count, acgt_counts) = bitvectors_and_counts(&path, 8);
-        assert_eq!(a, bitvec![1, 1, 0, 0, 1, 0, 0, 1]);
-        assert_eq!(c, bitvec![0, 1, 1, 0, 1, 1, 1, 0]);
-        assert_eq!(g, bitvec![0, 1, 1, 1, 0, 0, 1, 0]);
-        assert_eq!(t, bitvec![0, 0, 0, 0, 0, 1, 1, 0]);
+        let (masks, seq_count, acgt_counts) = base_masks_and_counts(&path, 8);
+        assert_eq!(masks, [A_MASK, A_MASK | C_MASK | G_MASK, C_MASK | G_MASK, G_MASK,
+                           A_MASK | C_MASK, C_MASK | T_MASK, C_MASK | G_MASK | T_MASK, A_MASK]);
         assert_eq!(seq_count, 3);
         assert_eq!(acgt_counts, vec![3, 3, 3, 2, 3, 3, 3, 3]);
     }
