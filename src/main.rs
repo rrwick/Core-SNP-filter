@@ -15,7 +15,7 @@ use bitvec::prelude::*;
 use clap::{Parser, crate_version, crate_description};
 use seq_io::fasta::{Record, RefRecord};
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 
@@ -85,6 +85,9 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
         }
         write_table_line(table_file.as_mut(), i, a[i], c[i], g[i], t[i],  acgt_counts[i],
                          variation, frac, keep[i]);
+    }
+    if let Some(mut file) = table_file {
+        file.flush().expect("Failed to write to table file");
     }
     let output_size = keep.iter().filter(|n| *n == true).count();
     let inv_total = inv_a + inv_c + inv_g + inv_t + inv_other;
@@ -182,9 +185,10 @@ fn stderr_display_2(max_width: usize, output_size: usize, removed_total: usize, 
 }
 
 
-fn create_table(table: Option<PathBuf>) -> Option<File> {
+fn create_table(table: Option<PathBuf>) -> Option<BufWriter<File>> {
     if let Some(table_path) = table {
-        let mut file = File::create(&table_path).expect("Failed to create table file");
+        let file = File::create(&table_path).expect("Failed to create table file");
+        let mut file = BufWriter::new(file);
         writeln!(file, "pos\ta\tc\tg\tt\tcount\tfrac\tvar\tkeep")
             .expect("Failed to write to table file");
         Some(file)
@@ -194,7 +198,7 @@ fn create_table(table: Option<PathBuf>) -> Option<File> {
 }
 
 
-fn write_table_line(file: Option<&mut File>, i: usize, a: bool, c: bool, g: bool, t: bool,
+fn write_table_line(file: Option<&mut BufWriter<File>>, i: usize, a: bool, c: bool, g: bool, t: bool,
                     acgt_counts: usize, variation: bool, frac: f64, keep: bool) {
     if let Some(f) = file {
         writeln!(f, "{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\t{}\t{}", i+1, a as i32, c as i32, g as i32,
