@@ -40,7 +40,7 @@ struct Cli {
     table: Option<PathBuf>,
 
     /// Output invariant site counts (suitable for IQ-TREE -fconst) and nothing else
-    #[arg(short = 'C', long = "invariant_counts")]
+    #[arg(short = 'C', long = "invariant_counts", conflicts_with = "core")]
     invariant_counts: bool,
 }
 
@@ -113,8 +113,7 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
 
 fn check_arguments(input: &Path, exclude_invariant: bool, invariant_counts: bool, core: f64,
                    table: Option<&Path>) {
-    let non_count_option = exclude_invariant || core != 0.0 || table.is_some();
-    if invariant_counts && non_count_option {
+    if invariant_counts && (exclude_invariant || table.is_some()) {
         misc::quit_with_error("--invariant_counts cannot be used with other options");
     }
     if !(0.0..=1.0).contains(&core) {
@@ -295,10 +294,11 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
-    fn test_check_arguments_5() {
-        // Invalid arguments.
-        check_arguments(Path::new("input.fa"), false, true, 0.5, None);
+    fn test_invariant_counts_conflicts_with_explicit_core() {
+        for core in ["0", "0.5"] {
+            let result = Cli::try_parse_from(["coresnpfilter", "-C", "-c", core, "input.fa"]);
+            assert_eq!(result.err().unwrap().kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
     }
 
     #[test]
