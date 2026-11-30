@@ -47,7 +47,8 @@ struct Cli {
 
 fn main() {
     let cli = Cli::parse();
-    check_arguments(cli.exclude_invariant, cli.invariant_counts, cli.core, &cli.table);
+    check_arguments(&cli.input, cli.exclude_invariant, cli.invariant_counts, cli.core,
+                    cli.table.as_deref());
     drop_columns(&cli.input, cli.exclude_invariant, cli.invariant_counts, cli.core, cli.table,
                  &mut io::stdout());
 }
@@ -110,14 +111,17 @@ fn drop_columns(filename: &Path, exclude_invariant: bool, invariant_counts: bool
 }
 
 
-fn check_arguments(exclude_invariant: bool, invariant_counts: bool, core: f64,
-                   table: &Option<PathBuf>) {
+fn check_arguments(input: &Path, exclude_invariant: bool, invariant_counts: bool, core: f64,
+                   table: Option<&Path>) {
     let non_count_option = exclude_invariant || core != 0.0 || table.is_some();
     if invariant_counts && non_count_option {
         misc::quit_with_error("--invariant_counts cannot be used with other options");
     }
     if !(0.0..=1.0).contains(&core) {
         misc::quit_with_error("--core must be between 0 and 1 (inclusive)");
+    }
+    if table == Some(input) {
+        misc::quit_with_error("--table must use a different path from the input alignment");
     }
 }
 
@@ -262,45 +266,53 @@ mod tests {
     #[test]
     fn test_check_arguments_1() {
         // Valid arguments.
-        check_arguments(true, false, 0.0, &None);
-        check_arguments(true, false, 0.5, &None);
-        check_arguments(true, false, 1.0, &None);
-        check_arguments(false, true, 0.0, &None);
+        let input = Path::new("input.fa");
+        check_arguments(input, true, false, 0.0, None);
+        check_arguments(input, true, false, 0.5, None);
+        check_arguments(input, true, false, 1.0, None);
+        check_arguments(input, false, true, 0.0, None);
     }
 
     #[test]
     #[should_panic]
     fn test_check_arguments_2() {
         // Invalid arguments.
-        check_arguments(true, false, -0.1, &None);
+        check_arguments(Path::new("input.fa"), true, false, -0.1, None);
     }
 
     #[test]
     #[should_panic]
     fn test_check_arguments_3() {
         // Invalid arguments.
-        check_arguments(true, false, 1.1, &None);
+        check_arguments(Path::new("input.fa"), true, false, 1.1, None);
     }
 
     #[test]
     #[should_panic]
     fn test_check_arguments_4() {
         // Invalid arguments.
-        check_arguments(true, true, 0.0, &None);
+        check_arguments(Path::new("input.fa"), true, true, 0.0, None);
     }
 
     #[test]
     #[should_panic]
     fn test_check_arguments_5() {
         // Invalid arguments.
-        check_arguments(false, true, 0.5, &None);
+        check_arguments(Path::new("input.fa"), false, true, 0.5, None);
     }
 
     #[test]
     #[should_panic]
     fn test_check_arguments_6() {
         // Invalid arguments.
-        check_arguments(false, true, 0.0, &Some("table.tsv".into()));
+        check_arguments(Path::new("input.fa"), false, true, 0.0, Some(Path::new("table.tsv")));
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_check_arguments_7() {
+        // Input and table paths are the same.
+        check_arguments(Path::new("input.fa"), false, false, 0.0, Some(Path::new("input.fa")));
     }
 
     #[test]
